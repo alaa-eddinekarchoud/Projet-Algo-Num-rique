@@ -93,17 +93,13 @@ print(f"\n  Quantité de chaleur dissipée (Q) : {q_total:.2f} Joules")
 t_fin = np.linspace(0, 10, 300)
 T_dict = {
     "Newton": cooling.temperature(t_fin, method="newton"),
-    "Spline Cubique": cooling.temperature(t_fin, method="cubic"),
+    "Lagrange": cooling.temperature(t_fin, method="lagrange"),
 }
-# Note : Pour que plot_cooling_analysis fonctionne, assure-toi que
-# ta classe Visualizer accepte maintenant un dictionnaire T_dict ou
-# adapte l'appel selon ta version finale.
 viz.plot_cooling_analysis(
     t_data,
     T_data,
     t_fin,
     T_dict["Newton"],
-    T_dict["Spline Cubique"],
     chemin_sauvegarde=f"{OUTPUT_DIR}/refroidissement.png",
 )
 
@@ -124,7 +120,7 @@ print(f"\n  Débit volumique total (D) : {debit:.4f} m³/s")
 
 # Graphique écoulement
 x_plot = np.linspace(0, 6, 300)
-v_c = flow.velocity(x_plot, method="cubic")
+v_c = flow.velocity(x_plot, method="newton")
 viz.plot_flow_analysis(
     x_data,
     v_data,

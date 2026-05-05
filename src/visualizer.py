@@ -111,7 +111,7 @@ class Visualizer:
         ax.scatter(
             t_data, T_data, color="black", label="Mesures expérimentales", zorder=5
         )
-        ax.plot(t_fine, T_interp, label="Interpolation (Spline/Newton)", linewidth=2)
+        ax.plot(t_fine, T_interp, label="Interpolation polynomiale", linewidth=2)
 
         if T_model is not None:
             label_model = f"Modèle Exp (k={k_opt:.4f})" if k_opt else "Modèle Exp"

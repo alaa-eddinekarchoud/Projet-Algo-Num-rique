@@ -3,7 +3,7 @@ Module d'application des méthodes d'interpolation aux problèmes physiques.
 """
 
 import numpy as np
-from src.interpolation import PolynomialInterpolation, LinearSpline, CubicSpline
+from src.interpolation import PolynomialInterpolation
 from src.integration import NewtonCotes, AdaptiveIntegration
 
 
@@ -31,31 +31,24 @@ class CoolingProblem:
         self.T_ambiante = T_ambient
         self.coeff_h = h_coeff
 
-        # Initialisation des différents modèles d'interpolation
+        # Initialisation du modèle d'interpolation
         self.interp_poly = PolynomialInterpolation(self.instants, self.temperatures)
-        self.interp_linear = LinearSpline(self.instants, self.temperatures)
-        self.interp_cubic = CubicSpline(self.instants, self.temperatures)
         self.interp_poly.newton_coefficients()
 
     def temperature(self, t_eval, method="newton"):
         """Estime la température à l'instant t_eval selon la méthode choisie."""
         if method in ["newton", "lagrange"]:
             return self.interp_poly.evaluate(t_eval, method=method)
-        elif method == "linear":
-            return self.interp_linear.evaluate(t_eval)
-        elif method == "cubic":
-            return self.interp_cubic.evaluate(t_eval)
-        else:
-            raise ValueError(f"Méthode {method} inconnue.")
+        raise ValueError(f"Méthode {method} inconnue.")
 
-    def heat_loss_rate(self, t_eval, method="cubic"):
+    def heat_loss_rate(self, t_eval, method="newton"):
         """Calcule le flux de chaleur instantané : Q'(t) = h * (T(t) - Tamb)."""
         T_t = self.temperature(t_eval, method=method)
         return self.coeff_h * (T_t - self.T_ambiante)
 
     def total_heat_loss(self, method="adaptive", n=100):
         """Calcule l'énergie totale dissipée (J) par intégration du flux."""
-        func = lambda t: self.heat_loss_rate(t, method="cubic")
+        func = lambda t: self.heat_loss_rate(t, method="newton")
         a, b = self.instants[0], self.instants[-1]
         if method == "adaptive":
             return AdaptiveIntegration(tol=1e-4).adaptive_simpson(func, a, b)
@@ -71,7 +64,7 @@ class CoolingProblem:
     def model_error(self, k):
         """Calcule l'erreur L1 entre le modèle et l'interpolation."""
         func = lambda t: abs(
-            self.temperature(t, method="cubic") - self.exponential_model(t, k)
+            self.temperature(t, method="newton") - self.exponential_model(t, k)
         )
         # On intègre l'erreur sur toute la durée
         return AdaptiveIntegration(tol=1e-4).adaptive_simpson(
@@ -89,9 +82,7 @@ class CoolingProblem:
         print("  RÉSULTATS : PROBLÈME 1 (REFROIDISSEMENT)")
         print("=" * 55)
         for t_q in [2.5, 7.3]:
-            print(
-                f"\n  T(t = {t_q} s) → Newton: {self.temperature(t_q, 'newton'):.4f} | Spline: {self.temperature(t_q, 'cubic'):.4f}"
-            )
+            print(f"\n  T(t = {t_q} s) → Newton: {self.temperature(t_q, 'newton'):.4f}")
 
 
 # ══════════════════════════════════════════════════════
@@ -116,36 +107,74 @@ class FlowProblem:
         self.largeur = width_func if width_func else (lambda x: 0.5 + 0.1 * x)
 
         self.interp_poly = PolynomialInterpolation(self.positions, self.vitesses)
-        self.interp_cubic = CubicSpline(self.positions, self.vitesses)
         self.interp_poly.newton_coefficients()
 
-    def velocity(self, x_eval, method="cubic"):
+    def velocity(self, x_eval, method="newton"):
         """Calcule la vitesse v(x) à la position x_eval."""
         if method in ["newton", "lagrange"]:
             return self.interp_poly.evaluate(x_eval, method=method)
-        return self.interp_cubic.evaluate(x_eval)
+        raise ValueError(f"Méthode {method} inconnue.")
 
-    def local_flow_rate(self, x_eval, method="cubic"):
+    def local_flow_rate(self, x_eval, method="newton"):
         """Calcule le débit local q(x) = v(x) * w(x)."""
         return self.velocity(x_eval, method=method) * self.largeur(x_eval)
 
     def total_flow_rate(self, method="adaptive", n=100):
         """Calcule le débit volumique total par intégration de q(x)dx."""
-        func = lambda x: self.local_flow_rate(x, method="cubic")
+        func = lambda x: self.local_flow_rate(x, method="newton")
         a, b = self.positions[0], self.positions[-1]
         if method == "adaptive":
             return AdaptiveIntegration(tol=1e-5).adaptive_simpson(func, a, b)
         return NewtonCotes.simpson(func, a, b, n=n)
 
-    def acceleration(self, x_eval):
+    def _dv_dx(self, x_eval, method="newton", h=None):
+        """Approxime dv/dx par différences finies (centrées sur l'intérieur)."""
+        x_eval = np.asarray(x_eval, dtype=float)
+        scalar = x_eval.ndim == 0
+        x_eval = np.atleast_1d(x_eval)
+
+        a, b = self.positions[0], self.positions[-1]
+        span = b - a
+        if h is None:
+            h = 1e-4 * span if span != 0 else 1e-6
+
+        dv_dx = np.zeros_like(x_eval)
+        central = (x_eval >= a + h) & (x_eval <= b - h)
+        left = x_eval < a + h
+        right = x_eval > b - h
+
+        if np.any(central):
+            x_c = x_eval[central]
+            dv_dx[central] = (
+                self.velocity(x_c + h, method=method)
+                - self.velocity(x_c - h, method=method)
+            ) / (2 * h)
+
+        if np.any(left):
+            x_l = x_eval[left]
+            dv_dx[left] = (
+                self.velocity(x_l + h, method=method)
+                - self.velocity(x_l, method=method)
+            ) / h
+
+        if np.any(right):
+            x_r = x_eval[right]
+            dv_dx[right] = (
+                self.velocity(x_r, method=method)
+                - self.velocity(x_r - h, method=method)
+            ) / h
+
+        return dv_dx[0] if scalar else dv_dx
+
+    def acceleration(self, x_eval, method="newton"):
         """a(x) = v(x) * dv/dx"""
-        v = self.velocity(x_eval, method="cubic")
-        dv_dx = self.interp_cubic.derivative(x_eval, order=1)
+        v = self.velocity(x_eval, method=method)
+        dv_dx = self._dv_dx(x_eval, method=method)
         return v * dv_dx
 
-    def work(self, mass=2.0):
+    def work(self, mass=2.0, method="newton"):
         """Calcul du travail : W = intégrale de m * a(x) dx"""
-        func = lambda x: mass * self.acceleration(x)
+        func = lambda x: mass * self.acceleration(x, method=method)
         a, b = self.positions[0], self.positions[-1]
         return AdaptiveIntegration(tol=1e-4).adaptive_simpson(func, a, b)
 
